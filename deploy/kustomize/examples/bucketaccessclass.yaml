@@ -1,0 +1,8 @@
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketAccessClass
+metadata:
+  name: storj-bucket-access-class
+driverName: cosi.storj.io
+authenticationType: Key
+# parameters:
+#   expiry: "30d"  # optional: access grant expiry (e.g. "30d", "24h", "2h30m")

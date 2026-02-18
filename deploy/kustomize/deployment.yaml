@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storj-cosi-driver
+  namespace: storj-cosi-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: storj-cosi-driver
+  template:
+    metadata:
+      labels:
+        app: storj-cosi-driver
+    spec:
+      serviceAccountName: storj-cosi-driver
+      containers:
+        - name: storj-cosi-driver
+          image: ghcr.io/storj/cosi:latest
+          env:
+            - name: STORJ_ACCESS_GRANT
+              valueFrom:
+                secretKeyRef:
+                  name: storj-cosi-credentials
+                  key: access-grant
+          volumeMounts:
+            - name: cosi-socket
+              mountPath: /var/lib/cosi
+
+        - name: objectstorage-sidecar
+          image: gcr.io/k8s-staging-sig-storage/objectstorage-sidecar:v0.2.2
+          args:
+            - "--v=5"
+          volumeMounts:
+            - name: cosi-socket
+              mountPath: /var/lib/cosi
+
+      volumes:
+        - name: cosi-socket
+          emptyDir: {}

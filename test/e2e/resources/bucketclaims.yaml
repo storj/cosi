@@ -1,0 +1,17 @@
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketClaim
+metadata:
+  name: e2e-claim-a
+spec:
+  bucketClassName: e2e-bucket-class
+  protocols:
+    - S3
+---
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketClaim
+metadata:
+  name: e2e-claim-b
+spec:
+  bucketClassName: e2e-bucket-class
+  protocols:
+    - S3

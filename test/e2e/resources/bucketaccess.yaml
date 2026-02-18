@@ -1,0 +1,19 @@
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketAccess
+metadata:
+  name: e2e-access-a
+spec:
+  bucketAccessClassName: e2e-bucket-access-class
+  protocol: S3
+  bucketClaimName: e2e-claim-a
+  credentialsSecretName: e2e-credentials-a
+---
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketAccess
+metadata:
+  name: e2e-access-b
+spec:
+  bucketAccessClassName: e2e-bucket-access-class
+  protocol: S3
+  bucketClaimName: e2e-claim-b
+  credentialsSecretName: e2e-credentials-b
