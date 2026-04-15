@@ -20,11 +20,24 @@ import (
 
 // mockStorjClient implements StorjClient for testing.
 type mockStorjClient struct {
-	ensureBucketFn   func(ctx context.Context, name string) error
-	deleteBucketFn   func(ctx context.Context, name string) error
-	statBucketFn     func(ctx context.Context, name string) error
-	shareAccessFn    func(bucket string, perm uplink.Permission) (*uplink.Access, error)
-	registerAccessFn func(ctx context.Context, access *uplink.Access) (*edge.Credentials, error)
+	createAccessKeyFn func(ctx context.Context, name string, bucket string, perm uplink.Permission) (string, *edge.Credentials, error)
+	deleteAccessKeyFn func(ctx context.Context, grantName string) error
+	ensureBucketFn    func(ctx context.Context, name string) error
+	deleteBucketFn    func(ctx context.Context, name string) error
+}
+
+func (m *mockStorjClient) CreateAccessKey(ctx context.Context, name string, bucket string, perm uplink.Permission) (string, *edge.Credentials, error) {
+	if m.createAccessKeyFn != nil {
+		return m.createAccessKeyFn(ctx, name, bucket, perm)
+	}
+	return "test-key-id", &edge.Credentials{}, nil
+}
+
+func (m *mockStorjClient) DeleteAccessKey(ctx context.Context, grantName string) error {
+	if m.deleteAccessKeyFn != nil {
+		return m.deleteAccessKeyFn(ctx, grantName)
+	}
+	return nil
 }
 
 func (m *mockStorjClient) EnsureBucket(ctx context.Context, name string) error {
@@ -39,27 +52,6 @@ func (m *mockStorjClient) DeleteBucket(ctx context.Context, name string) error {
 		return m.deleteBucketFn(ctx, name)
 	}
 	return nil
-}
-
-func (m *mockStorjClient) StatBucket(ctx context.Context, name string) error {
-	if m.statBucketFn != nil {
-		return m.statBucketFn(ctx, name)
-	}
-	return nil
-}
-
-func (m *mockStorjClient) ShareAccess(bucket string, perm uplink.Permission) (*uplink.Access, error) {
-	if m.shareAccessFn != nil {
-		return m.shareAccessFn(bucket, perm)
-	}
-	return nil, nil
-}
-
-func (m *mockStorjClient) RegisterAccess(ctx context.Context, access *uplink.Access) (*edge.Credentials, error) {
-	if m.registerAccessFn != nil {
-		return m.registerAccessFn(ctx, access)
-	}
-	return &edge.Credentials{}, nil
 }
 
 func testLogger() *slog.Logger {
@@ -153,11 +145,8 @@ func TestDriverDeleteBucket_NotEmpty(t *testing.T) {
 
 func TestDriverGrantBucketAccess_Success(t *testing.T) {
 	mock := &mockStorjClient{
-		shareAccessFn: func(_ string, _ uplink.Permission) (*uplink.Access, error) {
-			return nil, nil
-		},
-		registerAccessFn: func(_ context.Context, _ *uplink.Access) (*edge.Credentials, error) {
-			return &edge.Credentials{
+		createAccessKeyFn: func(_ context.Context, _ string, _ string, _ uplink.Permission) (string, *edge.Credentials, error) {
+			return "api-key-id-123", &edge.Credentials{
 				AccessKeyID: "jw3oyqxdlbmqsn4kaq",
 				SecretKey:   "jxfzlqb7ce7gdnasoo3qkdkxpaxm",
 				Endpoint:    "https://gateway.storjshare.io",
@@ -174,8 +163,8 @@ func TestDriverGrantBucketAccess_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if resp.AccountId != "jw3oyqxdlbmqsn4kaq" {
-		t.Fatalf("expected account_id %q, got %q", "jw3oyqxdlbmqsn4kaq", resp.AccountId)
+	if resp.AccountId != "api-key-id-123" {
+		t.Fatalf("expected account_id %q, got %q", "api-key-id-123", resp.AccountId)
 	}
 
 	s3Creds, ok := resp.Credentials[S3Protocol]
@@ -198,8 +187,8 @@ func TestDriverGrantBucketAccess_Success(t *testing.T) {
 
 func TestDriverGrantBucketAccess_FallbackEndpoint(t *testing.T) {
 	mock := &mockStorjClient{
-		registerAccessFn: func(_ context.Context, _ *uplink.Access) (*edge.Credentials, error) {
-			return &edge.Credentials{
+		createAccessKeyFn: func(_ context.Context, _ string, _ string, _ uplink.Permission) (string, *edge.Credentials, error) {
+			return "key-id", &edge.Credentials{
 				AccessKeyID: "key1",
 				SecretKey:   "secret1",
 				Endpoint:    "", // empty endpoint from auth service
@@ -241,12 +230,9 @@ func TestDriverGrantBucketAccess_UnsupportedAuthType(t *testing.T) {
 func TestDriverGrantBucketAccess_WithExpiry(t *testing.T) {
 	var capturedPerm uplink.Permission
 	mock := &mockStorjClient{
-		shareAccessFn: func(_ string, perm uplink.Permission) (*uplink.Access, error) {
+		createAccessKeyFn: func(_ context.Context, _ string, _ string, perm uplink.Permission) (string, *edge.Credentials, error) {
 			capturedPerm = perm
-			return nil, nil
-		},
-		registerAccessFn: func(_ context.Context, _ *uplink.Access) (*edge.Credentials, error) {
-			return &edge.Credentials{
+			return "key-id", &edge.Credentials{
 				AccessKeyID: "key1",
 				SecretKey:   "secret1",
 				Endpoint:    "https://gw.example.com",
@@ -277,12 +263,9 @@ func TestDriverGrantBucketAccess_WithExpiry(t *testing.T) {
 func TestDriverGrantBucketAccess_WithExpiryHours(t *testing.T) {
 	var capturedPerm uplink.Permission
 	mock := &mockStorjClient{
-		shareAccessFn: func(_ string, perm uplink.Permission) (*uplink.Access, error) {
+		createAccessKeyFn: func(_ context.Context, _ string, _ string, perm uplink.Permission) (string, *edge.Credentials, error) {
 			capturedPerm = perm
-			return nil, nil
-		},
-		registerAccessFn: func(_ context.Context, _ *uplink.Access) (*edge.Credentials, error) {
-			return &edge.Credentials{
+			return "key-id", &edge.Credentials{
 				AccessKeyID: "key1",
 				SecretKey:   "secret1",
 			}, nil
@@ -332,12 +315,9 @@ func TestDriverGrantBucketAccess_InvalidExpiry(t *testing.T) {
 func TestDriverGrantBucketAccess_NoExpiry(t *testing.T) {
 	var capturedPerm uplink.Permission
 	mock := &mockStorjClient{
-		shareAccessFn: func(_ string, perm uplink.Permission) (*uplink.Access, error) {
+		createAccessKeyFn: func(_ context.Context, _ string, _ string, perm uplink.Permission) (string, *edge.Credentials, error) {
 			capturedPerm = perm
-			return nil, nil
-		},
-		registerAccessFn: func(_ context.Context, _ *uplink.Access) (*edge.Credentials, error) {
-			return &edge.Credentials{
+			return "key-id", &edge.Credentials{
 				AccessKeyID: "key1",
 				SecretKey:   "secret1",
 			}, nil
@@ -355,6 +335,27 @@ func TestDriverGrantBucketAccess_NoExpiry(t *testing.T) {
 	}
 	if !capturedPerm.NotAfter.IsZero() {
 		t.Fatalf("expected zero NotAfter when no expiry set, got %v", capturedPerm.NotAfter)
+	}
+}
+
+func TestDriverGrantBucketAccess_CreateKeyError(t *testing.T) {
+	mock := &mockStorjClient{
+		createAccessKeyFn: func(_ context.Context, _ string, _ string, _ uplink.Permission) (string, *edge.Credentials, error) {
+			return "", nil, fmt.Errorf("satellite unavailable")
+		},
+	}
+	srv := NewProvisionerServer(mock, "https://gw.example.com", testLogger())
+
+	_, err := srv.DriverGrantBucketAccess(context.Background(), &cosi.DriverGrantBucketAccessRequest{
+		BucketId:           "test-bucket",
+		Name:               "access-fail",
+		AuthenticationType: cosi.AuthenticationType_Key,
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if s, ok := status.FromError(err); !ok || s.Code() != codes.Internal {
+		t.Fatalf("expected Internal error, got %v", err)
 	}
 }
 
@@ -395,13 +396,41 @@ func TestParseDuration(t *testing.T) {
 }
 
 func TestDriverRevokeBucketAccess_Success(t *testing.T) {
-	mock := &mockStorjClient{}
+	var capturedName string
+	mock := &mockStorjClient{
+		deleteAccessKeyFn: func(_ context.Context, grantName string) error {
+			capturedName = grantName
+			return nil
+		},
+	}
 	srv := NewProvisionerServer(mock, "https://gw.example.com", testLogger())
 
 	_, err := srv.DriverRevokeBucketAccess(context.Background(), &cosi.DriverRevokeBucketAccessRequest{
-		AccountId: "some-access-key-id",
+		AccountId: "api-key-id-456",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if capturedName != "api-key-id-456" {
+		t.Fatalf("expected DeleteAccessKey called with %q, got %q", "api-key-id-456", capturedName)
+	}
+}
+
+func TestDriverRevokeBucketAccess_Error(t *testing.T) {
+	mock := &mockStorjClient{
+		deleteAccessKeyFn: func(_ context.Context, _ string) error {
+			return fmt.Errorf("satellite unavailable")
+		},
+	}
+	srv := NewProvisionerServer(mock, "https://gw.example.com", testLogger())
+
+	_, err := srv.DriverRevokeBucketAccess(context.Background(), &cosi.DriverRevokeBucketAccessRequest{
+		AccountId: "some-key-id",
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if s, ok := status.FromError(err); !ok || s.Code() != codes.Internal {
+		t.Fatalf("expected Internal error, got %v", err)
 	}
 }

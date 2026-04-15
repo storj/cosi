@@ -2,16 +2,19 @@
 
 A [Container Object Storage Interface (COSI)](https://container-object-storage-interface.sigs.k8s.io/introduction.html) driver for [Storj](https://www.storj.io/) decentralized cloud storage. It allows Kubernetes workloads to provision Storj buckets and obtain S3-compatible credentials through the standard COSI API.
 
-**IMPORTANT**: access revoke is not implemented due to different behavior of Storj ecosystem. 
-
-  * configure short-lived access grants (see examples bellow)
-  * access grants are allowed to write only the randomized buckets
-
 **Status**: ALPHA
+
+## How it works
+
+The driver uses the Storj satellite REST API to manage API keys and the uplink library for bucket operations:
+
+- **Create/delete buckets**: Creates a temporary API key via the REST API, performs the bucket operation using uplink, then deletes the temporary key.
+- **Grant access**: Creates an API key via REST API, derives a restricted access grant scoped to the bucket, registers it with the auth service to obtain S3-compatible credentials.
+- **Revoke access**: Deletes the API key via the REST API, immediately invalidating the associated S3 credentials.
 
 ## Prerequisites
 
-1. A Storj account with an access grant (create one at <https://www.storj.io/>).
+1. A Storj account with a REST API key and project ID (create at <https://www.storj.io/>).
 2. The COSI controller and CRDs installed in the cluster:
 
 ```bash
@@ -27,10 +30,13 @@ kubectl create namespace storj-cosi-system
 
 kubectl create secret generic storj-cosi-credentials \
   --namespace storj-cosi-system \
-  --from-literal=access-grant="<YOUR_STORJ_ACCESS_GRANT>"
+  --from-literal=api-key="<YOUR_STORJ_REST_API_KEY>" \
+  --from-literal=project-id="<YOUR_STORJ_PROJECT_ID>" \
+  --from-literal=satellite-address="<NODE_ID>@<SATELLITE_HOST>:7777" \
+  --from-literal=satellite-url="https://us1.storj.io"
 ```
 
-Or apply the manifest directly (replace the placeholder):
+Or apply the manifest directly (replace the placeholders):
 
 ```yaml
 apiVersion: v1
@@ -40,7 +46,10 @@ metadata:
   namespace: storj-cosi-system
 type: Opaque
 stringData:
-  access-grant: "<YOUR_STORJ_ACCESS_GRANT>"
+  api-key: "<YOUR_STORJ_REST_API_KEY>"
+  project-id: "<YOUR_STORJ_PROJECT_ID>"
+  satellite-address: "<NODE_ID>@<SATELLITE_HOST>:7777"
+  satellite-url: "https://us1.storj.io"
 ```
 
 ### 2. Deploy the driver
@@ -55,11 +64,14 @@ This creates a Deployment with two containers:
 
 They communicate over a shared Unix socket at `/var/lib/cosi/cosi.sock`.
 
-### Environment variables
+### Environment variables used by the binary
 
 | Variable | Default | Description |
 |---|---|---|
-| `STORJ_ACCESS_GRANT` | *(required)* | Storj access grant used as the parent credential |
+| `STORJ_API_KEY` | *(required)* | Storj REST API key for satellite console API |
+| `STORJ_PROJECT_ID` | *(required)* | Storj project UUID |
+| `STORJ_SATELLITE_ADDRESS` | *(required)* | Satellite address (e.g. `<nodeID>@us1.storj.io:7777`) |
+| `STORJ_SATELLITE_URL` | `https://us1.storj.io` | Satellite console REST API base URL |
 | `STORJ_AUTH_SERVICE` | `auth.storjshare.io:7777` | Auth service address for S3 credential registration |
 | `STORJ_S3_ENDPOINT` | `https://gateway.storjshare.io` | Fallback S3 endpoint if auth service doesn't return one |
 | `COSI_ENDPOINT` | `unix:///var/lib/cosi/cosi.sock` | gRPC socket path for COSI communication |
@@ -153,33 +165,64 @@ Once the `BucketAccess` status shows `accessGranted: true`, a Secret named `my-b
 
 Mount this Secret into your application pod to access the bucket via any S3 client.
 
-## End-to-end testing
+## Testing
+
+### Unit tests
+
+```bash
+go test ./...
+```
+
+### Integration test
+
+The integration test exercises the full lifecycle (create bucket, create access key, upload/download via S3, cleanup) against a real Storj satellite.
+
+```bash
+STORJ_TEST_REST_KEY="your-rest-api-key" \
+STORJ_TEST_PROJECT_ID="your-project-id" \
+STORJ_TEST_SATELLITE_ADDRESS="nodeID@satellite.host:7777" \
+STORJ_TEST_AUTH_SERVICE="auth.storjshare.io:7777" \
+  go test ./pkg/driver/ -run TestRestClient -v
+```
+
+| Environment variable | Default | Description |
+|---|---|---|
+| `STORJ_TEST_REST_KEY` | *(required)* | Storj REST API key |
+| `STORJ_TEST_PROJECT_ID` | *(required)* | Storj project UUID |
+| `STORJ_TEST_SATELLITE_ADDRESS` | *(required)* | Satellite address |
+| `STORJ_TEST_SATELLITE_URL` | *(derived from address)* | Satellite console URL |
+| `STORJ_TEST_AUTH_SERVICE` | `auth.storjshare.io:7777` | Auth service address |
+| `STORJ_TEST_S3_ENDPOINT` | `https://gateway.storjshare.io` | S3 gateway endpoint |
+
+### End-to-end test
 
 The e2e tests use [Robot Framework](https://robotframework.org/) and run against a local [kind](https://kind.sigs.k8s.io/) cluster.
 
 **Prerequisites:** `kind`, `kubectl`, `kustomize`, `docker`, `jq`, `aws` CLI, `python3` (with `PyYAML`), and `robot` (`pip install robotframework`).
 
 ```bash
-# Run the full e2e test suite.
-UPLINK_ACCESS="your-access-grant" \
-STORJ_AUTH_SERVICE="auth.storjshare.io:7777" \
-STORJ_S3_ENDPOINT="https://gateway.storjshare.io" \
+STORJ_TEST_REST_KEY="your-rest-api-key" \
+STORJ_TEST_PROJECT_ID="your-project-id" \
+STORJ_TEST_SATELLITE_ADDRESS="nodeID@satellite.host:7777" \
+STORJ_TEST_AUTH_SERVICE="auth.storjshare.io:7777" \
   robot test/e2e/cosi.robot
 
 # Keep the kind cluster alive after tests for manual inspection.
-SKIP_CLEANUP=1 UPLINK_ACCESS="your-access-grant" \
+SKIP_CLEANUP=1 \
+STORJ_TEST_REST_KEY="your-rest-api-key" \
+STORJ_TEST_PROJECT_ID="your-project-id" \
+STORJ_TEST_SATELLITE_ADDRESS="nodeID@satellite.host:7777" \
   robot test/e2e/cosi.robot
-
-# Write reports to a specific directory.
-UPLINK_ACCESS="your-access-grant" \
-  robot --outputdir /tmp/robot-e2e test/e2e/cosi.robot
 ```
 
 | Environment variable | Default | Description |
 |---|---|---|
-| `UPLINK_ACCESS` | *(required)* | Storj access grant for the test |
-| `STORJ_AUTH_SERVICE` | `auth.storjshare.io:7777` | Auth service address |
-| `STORJ_S3_ENDPOINT` | `https://gateway.storjshare.io` | S3 gateway endpoint |
+| `STORJ_TEST_REST_KEY` | *(required)* | Storj REST API key |
+| `STORJ_TEST_PROJECT_ID` | *(required)* | Storj project UUID |
+| `STORJ_TEST_SATELLITE_ADDRESS` | *(required)* | Satellite address |
+| `STORJ_TEST_SATELLITE_URL` | *(derived from address)* | Satellite console URL |
+| `STORJ_TEST_AUTH_SERVICE` | `auth.storjshare.io:7777` | Auth service address |
+| `STORJ_TEST_S3_ENDPOINT` | `https://gateway.storjshare.io` | S3 gateway endpoint |
 | `SKIP_CLEANUP` | `0` | Set to `1` to keep the kind cluster after the test |
 
 ## References

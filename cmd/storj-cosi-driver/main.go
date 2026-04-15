@@ -31,9 +31,24 @@ func run() error {
 		Level: slog.LevelInfo,
 	}))
 
-	accessGrant := os.Getenv("STORJ_ACCESS_GRANT")
-	if accessGrant == "" {
-		return fmt.Errorf("STORJ_ACCESS_GRANT environment variable is required")
+	apiKey := os.Getenv("STORJ_API_KEY")
+	if apiKey == "" {
+		return fmt.Errorf("STORJ_API_KEY environment variable is required")
+	}
+
+	projectID := os.Getenv("STORJ_PROJECT_ID")
+	if projectID == "" {
+		return fmt.Errorf("STORJ_PROJECT_ID environment variable is required")
+	}
+
+	satelliteURL := os.Getenv("STORJ_SATELLITE_URL")
+	if satelliteURL == "" {
+		satelliteURL = "https://us1.storj.io"
+	}
+
+	satelliteAddress := os.Getenv("STORJ_SATELLITE_ADDRESS")
+	if satelliteAddress == "" {
+		return fmt.Errorf("STORJ_SATELLITE_ADDRESS environment variable is required")
 	}
 
 	authService := os.Getenv("STORJ_AUTH_SERVICE")
@@ -65,10 +80,7 @@ func run() error {
 		return fmt.Errorf("removing stale socket %s: %w", socketPath, err)
 	}
 
-	storjClient, err := driver.NewRealStorjClient(accessGrant, authService)
-	if err != nil {
-		return fmt.Errorf("creating Storj client: %w", err)
-	}
+	storjClient := driver.NewRealStorjClient(satelliteURL, satelliteAddress, apiKey, projectID, authService)
 
 	identityServer := &driver.IdentityServer{}
 	provisionerServer := driver.NewProvisionerServer(storjClient, s3Endpoint, logger)

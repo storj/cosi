@@ -1,0 +1,5 @@
+*.html
+.envrc
+#used only for local LLM design docs
+docs
+output.xml

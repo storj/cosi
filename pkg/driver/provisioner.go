@@ -102,16 +102,10 @@ func (s *ProvisionerServer) DriverGrantBucketAccess(ctx context.Context, req *co
 		s.logger.InfoContext(ctx, "setting access expiry", "expiry", expiry, "not_after", perm.NotAfter)
 	}
 
-	restricted, err := s.client.ShareAccess(req.GetBucketId(), perm)
+	accessGrantName, creds, err := s.client.CreateAccessKey(ctx, req.GetName(), req.GetBucketId(), perm)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "failed to restrict access", "bucket_id", req.GetBucketId(), "error", err)
-		return nil, status.Errorf(codes.Internal, "restrict access for bucket %q: %v", req.GetBucketId(), err)
-	}
-
-	creds, err := s.client.RegisterAccess(ctx, restricted)
-	if err != nil {
-		s.logger.ErrorContext(ctx, "failed to register access", "bucket_id", req.GetBucketId(), "error", err)
-		return nil, status.Errorf(codes.Internal, "register access for bucket %q: %v", req.GetBucketId(), err)
+		s.logger.ErrorContext(ctx, "failed to create access key", "bucket_id", req.GetBucketId(), "error", err)
+		return nil, status.Errorf(codes.Internal, "create access key for bucket %q: %v", req.GetBucketId(), err)
 	}
 
 	endpoint := creds.Endpoint
@@ -120,7 +114,7 @@ func (s *ProvisionerServer) DriverGrantBucketAccess(ctx context.Context, req *co
 	}
 
 	return &cosi.DriverGrantBucketAccessResponse{
-		AccountId: creds.AccessKeyID,
+		AccountId: accessGrantName,
 		Credentials: map[string]*cosi.CredentialDetails{
 			S3Protocol: {
 				Secrets: map[string]string{
@@ -155,10 +149,15 @@ func parseDuration(s string) (time.Duration, error) {
 	return d, nil
 }
 
-// DriverRevokeBucketAccess revokes bucket access. V1 limitation: this is a no-op.
+// DriverRevokeBucketAccess revokes bucket access by deleting the API key.
 func (s *ProvisionerServer) DriverRevokeBucketAccess(ctx context.Context, req *cosi.DriverRevokeBucketAccessRequest) (*cosi.DriverRevokeBucketAccessResponse, error) {
-	s.logger.WarnContext(ctx, "revocation is a no-op in v1; access key remains valid until parent access is revoked",
-		"account_id", req.GetAccountId())
+	s.logger.InfoContext(ctx, "revoking bucket access", "account_id", req.GetAccountId())
+
+	err := s.client.DeleteAccessKey(ctx, req.GetAccountId())
+	if err != nil {
+		s.logger.ErrorContext(ctx, "failed to delete access key", "account_id", req.GetAccountId(), "error", err)
+		return nil, status.Errorf(codes.Internal, "delete access key %q: %v", req.GetAccountId(), err)
+	}
 
 	return &cosi.DriverRevokeBucketAccessResponse{}, nil
 }

@@ -18,11 +18,26 @@ spec:
         - name: storj-cosi-driver
           image: ghcr.io/storj/cosi:latest
           env:
-            - name: STORJ_ACCESS_GRANT
+            - name: STORJ_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: storj-cosi-credentials
-                  key: access-grant
+                  key: api-key
+            - name: STORJ_PROJECT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: storj-cosi-credentials
+                  key: project-id
+            - name: STORJ_SATELLITE_ADDRESS
+              valueFrom:
+                secretKeyRef:
+                  name: storj-cosi-credentials
+                  key: satellite-address
+            - name: STORJ_SATELLITE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: storj-cosi-credentials
+                  key: satellite-url
           volumeMounts:
             - name: cosi-socket
               mountPath: /var/lib/cosi

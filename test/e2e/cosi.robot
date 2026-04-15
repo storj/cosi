@@ -72,7 +72,7 @@ Create Kind Cluster
     Kubectl    config use-context kind-${CLUSTER_NAME}
 
 Build And Push Driver Image
-    Shell    docker build -t ${DRIVER_IMAGE} .    timeout=300s
+    Shell    docker build --load -t ${DRIVER_IMAGE} .    timeout=300s
     Shell    docker push ${DRIVER_IMAGE}    timeout=60s
 
 Deploy COSI Controller
@@ -80,12 +80,21 @@ Deploy COSI Controller
     Kubectl    -n container-object-storage-system wait --for=condition=available --timeout=120s deployment/container-object-storage-controller
 
 Deploy Storj COSI Driver
-    ${auth_service}=    Get Environment Variable    STORJ_AUTH_SERVICE    auth.storjshare.io:7777
-    ${s3_endpoint}=     Get Environment Variable    STORJ_S3_ENDPOINT    https://gateway.storjshare.io
-    ${uplink_access}=   Get Environment Variable    UPLINK_ACCESS
-    Should Not Be Empty    ${uplink_access}    UPLINK_ACCESS environment variable is required
+    ${api_key}=             Get Environment Variable    STORJ_TEST_REST_KEY
+    ${project_id}=          Get Environment Variable    STORJ_TEST_PROJECT_ID
+    ${satellite_address}=   Get Environment Variable    STORJ_TEST_SATELLITE_ADDRESS
+    ${satellite_url}=       Get Environment Variable    STORJ_TEST_SATELLITE_URL    ${EMPTY}
+    ${auth_service}=        Get Environment Variable    STORJ_TEST_AUTH_SERVICE    auth.storjshare.io:7777
+    ${s3_endpoint}=         Get Environment Variable    STORJ_TEST_S3_ENDPOINT    https://gateway.storjshare.io
+    Should Not Be Empty    ${api_key}    STORJ_TEST_REST_KEY environment variable is required
+    Should Not Be Empty    ${project_id}    STORJ_TEST_PROJECT_ID environment variable is required
+    Should Not Be Empty    ${satellite_address}    STORJ_TEST_SATELLITE_ADDRESS environment variable is required
+    # Derive satellite URL from address if not set (e.g. "nodeID@satellite.qa.storj.io:7777" -> "https://satellite.qa.storj.io").
+    IF    "${satellite_url}" == ""
+        ${satellite_url}=    Shell    echo "${satellite_address}" | sed 's/.*@//' | sed 's/:.*//' | xargs -I{} echo "https://{}"
+    END
     Shell    kubectl create namespace ${DRIVER_NAMESPACE} --dry-run=client -o yaml | kubectl apply -f -
-    Shell    kubectl -n ${DRIVER_NAMESPACE} create secret generic storj-cosi-credentials --from-literal=access-grant="${uplink_access}" --dry-run=client -o yaml | kubectl apply -f -
+    Shell    kubectl -n ${DRIVER_NAMESPACE} create secret generic storj-cosi-credentials --from-literal=api-key="${api_key}" --from-literal=project-id="${project_id}" --from-literal=satellite-address="${satellite_address}" --from-literal=satellite-url="${satellite_url}" --dry-run=client -o yaml | kubectl apply -f -
     Shell
     ...    kustomize build deploy/kustomize | sed 's|ghcr.io/storj/cosi:latest|${DRIVER_IMAGE}|g' | python3 ${CURDIR}/inject_env.py "STORJ_AUTH_SERVICE=${auth_service}" "STORJ_S3_ENDPOINT=${s3_endpoint}" | kubectl apply -f -
     Kubectl    -n ${DRIVER_NAMESPACE} wait --for=condition=available --timeout=120s deployment/storj-cosi-driver
